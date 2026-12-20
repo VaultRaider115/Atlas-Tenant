@@ -3,31 +3,36 @@ package main
 import (
 	"log/slog"
 	"net/http"
+
+	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/inbound/http/routes"
+	aes "github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/outbound/cryptography"
+	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/config"
 )
 
 func main() {
-	mux := http.NewServeMux()
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("Failed to load application configuration", "Error", err)
+		panic(err)
+	}
 
+	aesCipher, err := aes.NewAES(cfg.AESKey)
+	if err != nil {
+		slog.Error("Failed to start cipher aes", "Error", err)
+		panic(err)
+	}
+
+	mux := routes.Router()
 	slog.Info("Starting Atlas-Tenant server", "address", ":8080")
 
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("HTTP request received",
-			"method", r.Method,
-			"path", r.URL.Path,
-		)
+	server := &http.Server{
+		Addr:    ":8080",
+		Handler: mux,
+	}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, err := w.Write([]byte(`{"status":"ok"}`))
-		if err != nil {
-			slog.Error("HTTP server failed", "Error", err)
-			return
-		}
-	})
-
-	err := http.ListenAndServe(":8080", mux)
+	err = server.ListenAndServe()
 	if err != nil {
-		slog.Error("Failed to start HTTP server", "Error", err)
+		slog.Error("HTTP starting server error", "Error", err)
 		panic(err)
 	}
 }
