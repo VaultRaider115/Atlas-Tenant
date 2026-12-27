@@ -9,7 +9,7 @@ type ID struct {
 	value uuid.UUID
 }
 
-func New(id uuid.UUID) (ID, error) {
+func NewID(id uuid.UUID) (ID, error) {
 	if id != uuid.Nil {
 		return ID{
 			value: id,
@@ -19,6 +19,6 @@ func New(id uuid.UUID) (ID, error) {
 	return ID{}, domainerrors.ErrInvalidID
 }
 
-func (i ID) getID() uuid.UUID {
+func (i ID) GetID() uuid.UUID {
 	return i.value
 }
