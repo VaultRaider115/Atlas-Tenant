@@ -9,6 +9,7 @@ import (
 type Config struct {
 	AESKey      []byte
 	HMACKey     []byte
+	JWTKey      []byte
 	URIPostgres string
 }
 
@@ -31,6 +32,12 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("missing required environment variable: DATABASE_URL")
 	}
 
+	jwt := os.Getenv("JWT_KEY")
+
+	if jwt == "" {
+		return nil, fmt.Errorf("missing required environment variable: JWT_KEY")
+	}
+
 	resAes, err := hex.DecodeString(aes)
 	if err != nil {
 		return nil, err
@@ -49,9 +56,19 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("HMAC_KEY must be exactly 32 bytes, error %w", err)
 	}
 
+	resJWT, err := hex.DecodeString(jwt)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(resJWT) != 32 {
+		return nil, fmt.Errorf("JWT_KEY must be exactly 32 bytes, error %w", err)
+	}
+
 	return &Config{
 		AESKey:      resAes,
 		HMACKey:     resHmac,
+		JWTKey:      resJWT,
 		URIPostgres: db,
 	}, nil
 }
