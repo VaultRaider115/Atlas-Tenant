@@ -80,6 +80,10 @@ func RequireTenant(
 				writeJSONError(w, http.StatusForbidden, "you are not a member of this organization")
 				return
 			}
+			if !membership.IsActive() {
+				writeJSONError(w, http.StatusForbidden, "membership is inactive")
+				return
+			}
 
 			role, err := roles.FindByID(r.Context(), organizationID.String(), membership.RoleID.String())
 			if err != nil {

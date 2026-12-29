@@ -11,6 +11,7 @@ import (
 func Router(
 	handler *handlers.Handler,
 	tokens outbound.TokenService,
+	sessions outbound.SessionRunner,
 	organizations outbound.OrganizationRepository,
 	memberships outbound.MembershipRepository,
 	roles outbound.RoleRepository,
@@ -18,13 +19,14 @@ func Router(
 	mux := http.NewServeMux()
 
 	requireAuth := middlewares.RequireAuth(tokens)
+	requireSession := middlewares.RequireSession(sessions)
 	requireTenant := middlewares.RequireTenant(organizations, memberships, roles)
 
 	authenticated := func(next http.HandlerFunc) http.Handler {
-		return requireAuth(next)
+		return requireAuth(requireSession(next))
 	}
 	tenantScoped := func(next http.HandlerFunc) http.Handler {
-		return requireAuth(requireTenant(next))
+		return requireAuth(requireSession(requireTenant(next)))
 	}
 
 	mux.HandleFunc("GET /health", handlers.Health)

@@ -29,7 +29,7 @@ func (r *OrganizationRepository) FindByID(ctx context.Context, id string) (entit
 		createdAt      time.Time
 		updatedAt      time.Time
 	)
-	err := r.pool.QueryRow(ctx, `
+	err := querierFromContext(ctx, r.pool).QueryRow(ctx, `
 		SELECT id, name, status, created_at, COALESCE(updated_at, created_at)
 		FROM organization
 		WHERE id = $1`,
@@ -47,11 +47,12 @@ func (r *OrganizationRepository) FindByID(ctx context.Context, id string) (entit
 }
 
 func (r *OrganizationRepository) ListByUser(ctx context.Context, userID string) ([]entities.Organization, error) {
-	rows, err := r.pool.Query(ctx, `
+	rows, err := querierFromContext(ctx, r.pool).Query(ctx, `
 		SELECT o.id, o.name, o.status, o.created_at, COALESCE(o.updated_at, o.created_at)
 		FROM organization o
 		INNER JOIN membership m ON m.organization_id = o.id
 		WHERE m.user_id = $1
+		  AND m.status
 		ORDER BY o.created_at ASC`,
 		userID,
 	)
@@ -64,7 +65,7 @@ func (r *OrganizationRepository) ListByUser(ctx context.Context, userID string) 
 }
 
 func (r *OrganizationRepository) ListAll(ctx context.Context) ([]entities.Organization, error) {
-	rows, err := r.pool.Query(ctx, `
+	rows, err := querierFromContext(ctx, r.pool).Query(ctx, `
 		SELECT id, name, status, created_at, COALESCE(updated_at, created_at)
 		FROM organization
 		ORDER BY created_at ASC`,

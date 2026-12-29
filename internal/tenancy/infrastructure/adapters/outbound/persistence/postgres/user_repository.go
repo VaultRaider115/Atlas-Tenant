@@ -19,7 +19,7 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 }
 
 func (u *UserRepository) FindByHMAC(ctx context.Context, emailHmac string) (outbound.UserCredentials, error) {
-	row := u.pool.QueryRow(ctx, `
+	row := querierFromContext(ctx, u.pool).QueryRow(ctx, `
 		SELECT u.id, u.email_ciphertext, u.first_name, u.last_name, u.password_hash,
 		       u.status, COALESCE(u.global_role_id::text, ''), COALESCE(gr.name, '')
 		FROM users u
@@ -36,7 +36,7 @@ func (u *UserRepository) FindByHMAC(ctx context.Context, emailHmac string) (outb
 }
 
 func (u *UserRepository) FindByID(ctx context.Context, id string) (outbound.UserCredentials, error) {
-	row := u.pool.QueryRow(ctx, `
+	row := querierFromContext(ctx, u.pool).QueryRow(ctx, `
 		SELECT u.id, u.email_ciphertext, u.first_name, u.last_name, u.password_hash,
 		       u.status, COALESCE(u.global_role_id::text, ''), COALESCE(gr.name, '')
 		FROM users u

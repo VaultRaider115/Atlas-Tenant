@@ -36,7 +36,7 @@ HTTP request
        if global role is superadmin/admin:
            allow without membership/role/permission checks
        else:
-           find membership(user_id, organization_id)
+           find membership(user_id, organization_id) with status = true
            load role of that membership, scoped to the same organization
            load permissions granted to that role in that organization
            store tenant context in request context
@@ -69,21 +69,9 @@ Atlas-Tenant reads the same tables and matches these formats:
   PHC hash.
 - `/auth/me` decrypts the hex AES-256-GCM email ciphertext.
 
-## Recommended Database Constraints
+## Database Constraints
 
-The application validates organization scoping, but the schema should enforce
-it as well:
-
-```sql
-CREATE UNIQUE INDEX IF NOT EXISTS role_organization_name_unique
-  ON public.role (organization_id, name);
-
-CREATE UNIQUE INDEX IF NOT EXISTS permission_organization_name_unique
-  ON public.permission (organization_id, name);
-
-CREATE UNIQUE INDEX IF NOT EXISTS membership_user_organization_unique
-  ON public.membership (user_id, organization_id);
-```
-
-For stronger integrity, membership's role should reference a role of the same
-organization via a composite foreign key on `(organization_id, role_id)`.
+The schema now enforces organization scoping: membership's role and task's
+project use composite foreign keys on `(organization_id, ...)`, and
+`role_permission` rejects mixing organizations. See
+`db/migrations/20261229000000_tenant_schema_hardening.sql`.

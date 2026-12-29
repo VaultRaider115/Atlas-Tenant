@@ -56,7 +56,9 @@ func main() {
 
 	handler := handlers.NewHandler(loginUseCase, meUseCase, organizationUseCase)
 
-	mux := routes.Router(handler, tokenService, organizationRepository, membershipRepository, roleRepository)
+	sessionManager := postgres.NewSessionManager(pool)
+
+	mux := routes.Router(handler, tokenService, sessionManager, organizationRepository, membershipRepository, roleRepository)
 
 	server := &http.Server{
 		Addr:              ":8080",

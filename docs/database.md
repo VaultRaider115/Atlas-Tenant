@@ -46,8 +46,9 @@ Connects users to organizations and to the user's role inside that
 organization.
 
 - Looked up by `(user_id, organization_id)`.
-- `role_id` determines the user's organization role.
-- Recommended unique constraint: `(user_id, organization_id)`.
+- `role_id` determines the user's organization role and must belong to the same organization (composite FK).
+- `status` (boolean, default `true`): `false` suspends the membership. Atlas-Tenant rejects inactive memberships and hides them from the organization listing.
+- `updated_at` is maintained by trigger.
 
 ### `role`
 
@@ -78,26 +79,38 @@ Atlas services. Atlas-Tenant never exposes CRUD for them.
 | `password_hash` | Argon2id PHC string (`$argon2id$v=19$m=...,t=...,p=...$salt$hash`) hashed from the NFC-normalized password (15–128 runes). |
 | `status` | `Active`, `Pending`, `Inactive` (Atlas-Tenant also accepts lowercase `active`). |
 
-## Recommended Constraints and Indexes
+## Constraints and Indexes
+
+Applied in `db/migrations/20261229000000_tenant_schema_hardening.sql`:
+
+- `role(organization_id, id)` and `project(organization_id, id)` unique keys.
+- Composite FKs `membership(organization_id, role_id) -> role(organization_id, id)` and `task(organization_id, project_id) -> project(organization_id, id)`.
+- Trigger on `role_permission` requiring role and permission to share an organization.
+- `membership.status` / `membership.updated_at` with `membership_set_updated_at` trigger.
+- `users.status` check (`Active`, `Pending`, `Inactive`), non-blank `project.status` / `task.status`, `project.status` default `active`.
+- Removed incorrect unique constraints on `users.password_hash` and `users.email_ciphertext`; email uniqueness is enforced by `users.email_hmac`.
+- Existing indexes cover memberships, roles, permissions, projects, tasks and `role_permission(permission_id)`; added `users(global_role_id)`.
+
+## Row-Level Security
+
+Applied in `db/migrations/20261229070000_rls_tenant_isolation.sql`:
+
+- Role `atlas_app` (non-owner, `NOBYPASSRLS`, `NOLOGIN` until a password is set) owns the application connection. Table owner remains `postgres`.
+- `anon` and `authenticated` (Supabase API roles) lost all table privileges; the app uses its own auth.
+- `FORCE ROW LEVEL SECURITY` is enabled on all tables. `postgres` and `service_role` still bypass through `BYPASSRLS`.
+- `users` and `global_roles` are global identity tables: `atlas_app` has full access (login happens before any tenant context exists).
+- Tenant tables are filtered by GUC context. The application must set these transaction-locally (`is_local = true`) on the same connection that runs the queries:
 
 ```sql
-CREATE UNIQUE INDEX role_organization_name_unique
-  ON public.role (organization_id, name);
-
-CREATE UNIQUE INDEX permission_organization_name_unique
-  ON public.permission (organization_id, name);
-
-CREATE UNIQUE INDEX membership_user_organization_unique
-  ON public.membership (user_id, organization_id);
-
-CREATE INDEX membership_organization_idx ON public.membership (organization_id);
-CREATE INDEX role_organization_idx ON public.role (organization_id);
-CREATE INDEX permission_organization_idx ON public.permission (organization_id);
-CREATE INDEX role_permission_permission_idx ON public.role_permission (permission_id);
+SELECT set_config('app.current_user_id', '<user uuid>', true),
+       set_config('app.current_organization_id', '<organization uuid>', true),
+       set_config('app.is_superadmin', 'false', true);
 ```
 
-Consider adding a composite foreign key so a membership can only reference a
-role of the same organization.
+- `organization` and `membership` also allow reading the current user's own rows so `/organizations` can list memberships before an organization context exists. Inactive memberships (`membership.status = false`) grant no access to tenant data.
+- `role`, `permission`, `project`, `task` and `role_permission` require `app.current_organization_id` plus an active membership (or `app.is_superadmin = true`).
+- `atlas_app` has no `LOGIN` by default: enable it with `ALTER ROLE atlas_app LOGIN PASSWORD '...'` and use it in `DATABASE_URL`.
+- Atlas-Tenant sets the GUCs per request through `SessionManager.Run` (read-only transaction, `set_config(..., true)`), with repositories using the transaction from context. Atlas-Core still needs the same contract once it gets authentication.
 
 ## Schema Ownership
 

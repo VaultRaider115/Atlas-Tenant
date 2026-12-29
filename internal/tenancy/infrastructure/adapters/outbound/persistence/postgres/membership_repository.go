@@ -22,8 +22,8 @@ func NewMembershipRepository(pool *pgxpool.Pool) *MembershipRepository {
 }
 
 func (r *MembershipRepository) FindByUserAndOrganization(ctx context.Context, userID, organizationID string) (entities.Membership, error) {
-	row := r.pool.QueryRow(ctx, `
-		SELECT id, user_id, organization_id, role_id, created_at
+	row := querierFromContext(ctx, r.pool).QueryRow(ctx, `
+		SELECT id, user_id, organization_id, role_id, status, created_at
 		FROM membership
 		WHERE user_id = $1 AND organization_id = $2`,
 		userID,
@@ -32,9 +32,10 @@ func (r *MembershipRepository) FindByUserAndOrganization(ctx context.Context, us
 
 	var (
 		id, scannedUserID, scannedOrganizationID, roleID string
+		status                                           bool
 		createdAt                                        time.Time
 	)
-	err := row.Scan(&id, &scannedUserID, &scannedOrganizationID, &roleID, &createdAt)
+	err := row.Scan(&id, &scannedUserID, &scannedOrganizationID, &roleID, &status, &createdAt)
 	if err != nil {
 		return entities.Membership{}, mapNotFound(err, domainerrors.ErrMembershipNotFound)
 	}
@@ -56,5 +57,5 @@ func (r *MembershipRepository) FindByUserAndOrganization(ctx context.Context, us
 		return entities.Membership{}, err
 	}
 
-	return entities.ReconstructMembership(parsedID, parsedUserID, parsedOrganizationID, parsedRoleID, createdAt), nil
+	return entities.ReconstructMembership(parsedID, parsedUserID, parsedOrganizationID, parsedRoleID, status, createdAt), nil
 }

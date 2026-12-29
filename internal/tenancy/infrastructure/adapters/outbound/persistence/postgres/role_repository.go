@@ -29,7 +29,7 @@ func (r *RoleRepository) FindByID(ctx context.Context, organizationID, roleID st
 		createdAt time.Time
 		updatedAt time.Time
 	)
-	err := r.pool.QueryRow(ctx, `
+	err := querierFromContext(ctx, r.pool).QueryRow(ctx, `
 		SELECT id, organization_id, name, created_at, COALESCE(updated_at, created_at)
 		FROM role
 		WHERE id = $1 AND organization_id = $2`,
@@ -53,7 +53,7 @@ func (r *RoleRepository) FindByID(ctx context.Context, organizationID, roleID st
 }
 
 func (r *RoleRepository) ListPermissionsByRole(ctx context.Context, organizationID, roleID string) ([]entities.Permission, error) {
-	rows, err := r.pool.Query(ctx, `
+	rows, err := querierFromContext(ctx, r.pool).Query(ctx, `
 		SELECT p.id, p.organization_id, p.name, p.created_at, COALESCE(p.updated_at, p.created_at)
 		FROM permission p
 		INNER JOIN role_permission rp ON rp.permission_id = p.id
