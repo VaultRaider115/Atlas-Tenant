@@ -4,10 +4,13 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 )
 
+// AES implements AES-256-GCM using the same storage format as Atlas-Core:
+// lowercase hex of (12-byte nonce || ciphertext || tag).
 type AES struct {
 	gcm cipher.AEAD
 }
@@ -37,24 +40,35 @@ func (a *AES) Encrypt(data []byte) ([]byte, error) {
 	if (n != len(nonce)) || (err != nil) {
 		if err != nil {
 			return nil, err
-		} else {
-			return nil, fmt.Errorf("nonce generation returned an unexpected length")
 		}
+		return nil, fmt.Errorf("nonce generation returned an unexpected length")
 	}
-	dataReturn := make([]byte, len(nonce), len(nonce)+len(data)+a.gcm.Overhead())
-	copy(dataReturn, nonce)
-	dataReturn = a.gcm.Seal(dataReturn, nonce, data, nil)
-	return dataReturn, nil
+
+	sealed := a.gcm.Seal(nil, nonce, data, nil)
+	raw := make([]byte, 0, len(nonce)+len(sealed))
+	raw = append(raw, nonce...)
+	raw = append(raw, sealed...)
+
+	encoded := make([]byte, hex.EncodedLen(len(raw)))
+	hex.Encode(encoded, raw)
+	return encoded, nil
 }
 
 func (a *AES) Decrypt(encryptedData []byte) ([]byte, error) {
+	raw := make([]byte, hex.DecodedLen(len(encryptedData)))
+	n, err := hex.Decode(raw, encryptedData)
+	if err != nil {
+		return nil, fmt.Errorf("decode ciphertext hex: %w", err)
+	}
+	raw = raw[:n]
+
 	minLength := a.gcm.NonceSize() + a.gcm.Overhead()
-	if len(encryptedData) < minLength {
+	if len(raw) < minLength {
 		return nil, fmt.Errorf("invalid ciphertext length")
 	}
 
-	nonce := encryptedData[:a.gcm.NonceSize()]
-	ciphertext := encryptedData[a.gcm.NonceSize():]
+	nonce := raw[:a.gcm.NonceSize()]
+	ciphertext := raw[a.gcm.NonceSize():]
 	plaintext, err := a.gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt ciphertext: %w", err)

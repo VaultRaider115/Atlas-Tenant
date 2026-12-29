@@ -2,12 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/application/usecases"
+	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/inbound/http/handlers"
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/inbound/http/routes"
-	aes "github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/outbound/cryptography"
+	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/outbound/cryptography"
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/adapters/outbound/persistence/postgres"
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/infrastructure/config"
 )
@@ -19,7 +25,7 @@ func main() {
 		panic(err)
 	}
 
-	aesCypher, err := aes.NewAES(cfg.AESKey)
+	aesCypher, err := cryptography.NewAES(cfg.AESKey)
 	if err != nil {
 		slog.Error("Failed to start cipher aes", "Error", err)
 		panic(err)
@@ -34,19 +40,57 @@ func main() {
 		panic(err)
 	}
 	defer pool.Close()
-	_ = aesCypher
 
-	mux := routes.Router()
-	slog.Info("Starting Atlas-Tenant server", "address", ":8080")
+	hmacAdapter := cryptography.NewHMAC(cfg.HMACKey)
+	passwordHasher := cryptography.NewArgon2id(1, 64*1024, 4, 32)
+	tokenService := cryptography.NewJWT(cfg.JWTKey, 24*time.Hour)
+
+	userRepository := postgres.NewUserRepository(pool)
+	organizationRepository := postgres.NewOrganizationRepository(pool)
+	membershipRepository := postgres.NewMembershipRepository(pool)
+	roleRepository := postgres.NewRoleRepository(pool)
+
+	loginUseCase := usecases.NewLoginUseCase(hmacAdapter, userRepository, passwordHasher, tokenService)
+	meUseCase := usecases.NewMeUseCase(userRepository, aesCypher)
+	organizationUseCase := usecases.NewOrganizationUseCase(organizationRepository)
+
+	handler := handlers.NewHandler(loginUseCase, meUseCase, organizationUseCase)
+
+	mux := routes.Router(handler, tokenService, organizationRepository, membershipRepository, roleRepository)
 
 	server := &http.Server{
-		Addr:    ":8080",
-		Handler: mux,
+		Addr:              ":8080",
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
-	err = server.ListenAndServe()
-	if err != nil {
-		slog.Error("HTTP starting server error", "Error", err)
-		panic(err)
+	serverErrors := make(chan error, 1)
+	go func() {
+		slog.Info("Starting Atlas-Tenant server", "address", server.Addr)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrors <- err
+		}
+	}()
+
+	shutdownSignal, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case err := <-serverErrors:
+		slog.Error("HTTP server error", "Error", err)
+		return
+	case <-shutdownSignal.Done():
+		slog.Info("Shutting down Atlas-Tenant server")
+	}
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		slog.Error("HTTP server shutdown error", "Error", err)
+		os.Exit(1)
 	}
 }

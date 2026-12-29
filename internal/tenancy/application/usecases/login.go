@@ -2,10 +2,12 @@ package usecases
 
 import (
 	"context"
-	"fmt"
+	"encoding/hex"
+	"errors"
 
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/application/ports/inbound"
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/application/ports/outbound"
+	domainerrors "github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/domain/errors"
 	"github.com/VaultRaider115/Atlas-Tenant/internal/tenancy/domain/valueobjects"
 )
 
@@ -13,32 +15,56 @@ type LoginUseCase struct {
 	hmac           outbound.HMAC
 	userRepository outbound.UserRepository
 	passwordHasher outbound.PasswordHasher
+	tokenService   outbound.TokenService
 }
 
-func NewLoginUseCase(hmac outbound.HMAC, userRepository outbound.UserRepository, passwordHasher outbound.PasswordHasher) *LoginUseCase {
+var _ inbound.LoginUseCase = (*LoginUseCase)(nil)
+
+func NewLoginUseCase(hmac outbound.HMAC, userRepository outbound.UserRepository, passwordHasher outbound.PasswordHasher, tokenService outbound.TokenService) *LoginUseCase {
 	return &LoginUseCase{
-		hmac,
-		userRepository,
-		passwordHasher,
+		hmac:           hmac,
+		userRepository: userRepository,
+		passwordHasher: passwordHasher,
+		tokenService:   tokenService,
 	}
 }
 
-func (l *LoginUseCase) Login(cfx context.Context, login inbound.LoginCommand) (outbound.UserCredentials, error) {
-	emailHMAC := string(l.hmac.Generate([]byte(login.Email.GetAddress())))
-	result, err := l.userRepository.FindByHMAC(cfx, emailHMAC)
+func (l *LoginUseCase) Login(ctx context.Context, login inbound.LoginCommand) (inbound.LoginResult, error) {
+	// Atlas-Core stores email_hmac as the lowercase hex representation of
+	// HMAC-SHA256(email), so the lookup key must use the same encoding.
+	emailHMAC := hex.EncodeToString(l.hmac.Generate([]byte(login.Email.GetAddress())))
+
+	result, err := l.userRepository.FindByHMAC(ctx, emailHMAC)
 	if err != nil {
-		return outbound.UserCredentials{}, err
+		if errors.Is(err, domainerrors.ErrUserNotFound) {
+			return inbound.LoginResult{}, domainerrors.ErrInvalidCredentials
+		}
+		return inbound.LoginResult{}, err
 	}
 
-	if result.Status != string(valueobjects.UserStatusActive) {
-		return outbound.UserCredentials{}, fmt.Errorf("the user aren't active")
+	if !valueobjects.UserStatus(result.Status).IsActive() {
+		return inbound.LoginResult{}, domainerrors.ErrUserInactive
 	}
 
-	if valid, err := l.passwordHasher.Validate([]byte(login.Password.GetPassword()), result.Password); err != nil {
-		return outbound.UserCredentials{}, err
-	} else if !valid {
-		return outbound.UserCredentials{}, fmt.Errorf("the credentials are incorrect")
+	valid, err := l.passwordHasher.Validate([]byte(login.Password.GetPassword()), result.Password)
+	if err != nil {
+		return inbound.LoginResult{}, err
+	}
+	if !valid {
+		return inbound.LoginResult{}, domainerrors.ErrInvalidCredentials
 	}
 
-	return result, nil
+	token, err := l.tokenService.Generate(result.ID, result.GlobalRole)
+	if err != nil {
+		return inbound.LoginResult{}, err
+	}
+
+	return inbound.LoginResult{
+		Token:      token,
+		UserID:     result.ID,
+		FirstName:  result.FirstName,
+		LastName:   result.LastName,
+		Status:     result.Status,
+		GlobalRole: result.GlobalRole,
+	}, nil
 }
